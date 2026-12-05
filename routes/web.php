@@ -16,7 +16,10 @@ use App\Http\Controllers\ProfileController;
 use App\Http\Controllers\RedisMonitorController;
 use App\Http\Controllers\StatsHistoryController;
 use App\Http\Controllers\WebsiteController;
+use App\Http\Controllers\ShellController;
 use App\Http\Middleware\AdminMiddleware;
+use App\Http\Middleware\WebShellGate;
+use App\Http\Middleware\WebShellReauth;
 use App\Http\Middleware\FirewallEnabledMiddleware;
 use Illuminate\Support\Facades\Route;
 
@@ -157,3 +160,13 @@ Route::middleware(['auth', AdminMiddleware::class])->group(function () {
 });
 
 require __DIR__.'/auth.php';
+
+// Web shell [Admin, off by default: WEB_SHELL_ENABLED]. Every shell.* route carries all three gates (ShellRoutesTest).
+Route::middleware(['auth', AdminMiddleware::class, WebShellGate::class])->prefix('/admin/shell')->group(function () {
+    Route::get('/', [ShellController::class, 'index'])->name('shell.index');
+    Route::post('/reauth', [ShellController::class, 'reauth'])->middleware('throttle:6,1')->name('shell.reauth');
+    Route::post('/sessions', [ShellController::class, 'open'])->middleware(WebShellReauth::class)->name('shell.open');
+    Route::get('/sessions/{session}/output', [ShellController::class, 'output'])->name('shell.output');
+    Route::post('/sessions/{session}/input', [ShellController::class, 'input'])->name('shell.input');
+    Route::delete('/sessions/{session}', [ShellController::class, 'close'])->name('shell.close');
+});

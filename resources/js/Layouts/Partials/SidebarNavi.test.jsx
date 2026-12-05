@@ -45,6 +45,7 @@ global.route = (name) => {
         'operations.index': '/operations',
         'analytics.index': '/analytics',
         'redis.index': '/admin/redis',
+        'shell.index': '/admin/shell',
         'databases.index': '/databases',
         'cron-jobs.index': '/cron-jobs',
         'php.index': '/php',
@@ -219,4 +220,10 @@ test('Redis link is admin-only: hidden for a normal user (the route is admin-gat
     render(<SidebarNavi {...defaultProps} />);
 
     expect(screen.queryByRole('link', { name: /redis/i })).not.toBeInTheDocument();
+});
+
+test('Shell link is hidden for a normal user', () => {
+    render(<SidebarNavi {...defaultProps} />);
+
+    expect(screen.queryByRole('link', { name: /^shell$/i })).not.toBeInTheDocument();
 });
