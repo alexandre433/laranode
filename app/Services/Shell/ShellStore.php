@@ -36,6 +36,7 @@ class ShellStore
         if (! is_dir($this->base)) {
             mkdir($this->base, 0700, true);
         }
+        chmod($this->base, 0700); // a pre-existing looser dir is tightened
         $d = $this->dir($uid);
         mkdir($d, 0700);
         touch($d.'/out');

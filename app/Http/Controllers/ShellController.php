@@ -71,7 +71,7 @@ class ShellController extends Controller
             $uid = strtolower((string) Str::ulid());
             $session = ShellSession::create([
                 'uid' => $uid, 'user_id' => $userId, 'username' => $request->user()->username, 'node' => $n['key'],
-                'remote_user' => $n['user'], 'client_ip' => $request->ip(), 'started_at' => now(),
+                'remote_user' => $n['user'], 'client_ip' => $request->server('REMOTE_ADDR'), 'started_at' => now(),
             ]);
         } finally {
             $lock->release();

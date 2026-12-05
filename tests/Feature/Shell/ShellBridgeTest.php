@@ -137,3 +137,22 @@ test('reaper leaves a fresh session alone', function () {
     $store->remove($uid);
     @unlink($fake);
 });
+
+test('scratch dir is 0700, output file 0600, and a loose base dir is tightened', function () {
+    if (PHP_OS_FAMILY === 'Windows') {
+        $this->markTestSkipped('posix only');
+    }
+    $base = sys_get_temp_dir().'/lnshell-perms-'.bin2hex(random_bytes(4));
+    mkdir($base, 0777);
+    chmod($base, 0777);
+    config(['web_shell.dir' => $base]);
+    $uid = strtolower((string) \Illuminate\Support\Str::ulid());
+    $store = ShellStore::make();
+    $store->create($uid);
+
+    expect(fileperms($base) & 0777)->toBe(0700)
+        ->and(fileperms($store->dir($uid)) & 0777)->toBe(0700)
+        ->and(fileperms($store->path($uid, 'out')) & 0777)->toBe(0600);
+    $store->remove($uid);
+    @rmdir($base);
+});

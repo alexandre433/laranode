@@ -63,8 +63,10 @@ export default function Index({ nodes, idleSeconds, reauthSeconds, recent }) {
         term.current = t;
         session.current = j.id;
         stop.current = false;
+        let inputChain = Promise.resolve();
         t.onData((data) => {
-            fetch(route('shell.input', { session: j.id }), { method: 'POST', headers: h, credentials: 'same-origin', body: JSON.stringify({ data }) });
+            // serialized: concurrent POSTs could reorder keystrokes (a typed sudo password)
+            inputChain = inputChain.then(() => fetch(route('shell.input', { session: j.id }), { method: 'POST', headers: h, credentials: 'same-origin', body: JSON.stringify({ data }) })).catch(() => {});
         });
         setState('open');
         t.focus();

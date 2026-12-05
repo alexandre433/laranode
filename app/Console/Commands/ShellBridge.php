@@ -145,6 +145,12 @@ class ShellBridge extends Command
         } finally {
             if (is_resource($proc)) {
                 proc_terminate($proc);
+                for ($i = 0; $i < 20 && (proc_get_status($proc)['running'] ?? false); $i++) {
+                    usleep(100000);
+                }
+                if (proc_get_status($proc)['running'] ?? false) {
+                    proc_terminate($proc, 9); // ssh ignored SIGTERM: proc_close would block
+                }
                 proc_close($proc);
             }
             if (is_resource($server)) {

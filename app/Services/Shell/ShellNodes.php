@@ -18,7 +18,7 @@ class ShellNodes
     /** Never reachable even if config/env points a node at it (the production box). */
     private const ALWAYS_DENIED_HOSTS = ['51.210.3.107'];
 
-    private const DENIED_USERS = ['root', 'toor'];
+    private const DENIED_USERS = ['root', 'toor', 'administrator', 'system', 'localsystem'];
 
     /** @var Closure(string):list<string> */
     private Closure $resolver;

@@ -117,6 +117,7 @@ set_env() { # set_env KEY VALUE (run as panel user; value is never a secret)
 set_env WEB_SHELL_PVE_USER "$SHELL_USER"
 set_env WEB_SHELL_SSH_KEY "$CFG/id_ed25519"
 set_env WEB_SHELL_KNOWN_HOSTS "$CFG/known_hosts"
+set_env WEB_SHELL_REQUIRE_TS_HEADER true
 set_env WEB_SHELL_ENABLED false   # stays false until every check below has passed
 runuser -u "$PANEL_USER" -- php8.4 "$PANEL_PATH/artisan" config:clear >/dev/null 2>&1
 pass "panel .env set (WEB_SHELL_ENABLED=false for now)"
@@ -130,6 +131,9 @@ else
 fi
 if tailscale funnel status 2>&1 | grep -qiE 'funnel on|\(Funnel'; then
   fail "Funnel is already on for this node: run 'tailscale funnel reset'; web shell stays OFF"; SAFE=0
+fi
+if [ "$SAFE" = 1 ] && tailscale serve status 2>&1 | grep -qE "https?://" && ! tailscale serve status 2>&1 | grep -q "127.0.0.1:80"; then
+  fail "tailscale serve already has other entries on this host; not overwriting them. Review 'tailscale serve status'; web shell stays OFF"; SAFE=0
 fi
 if [ "$SAFE" = 1 ]; then
   if tailscale serve --bg --https="$SERVE_PORT" http://127.0.0.1:80; then
