@@ -15,6 +15,9 @@ use Illuminate\Console\Command;
  */
 class ShellBridge extends Command
 {
+    /** Hard cap on terminal output per session (`yes`/`cat bigfile` must not fill the disk). */
+    public const MAX_OUTPUT_BYTES = 64 * 1024 * 1024;
+
     protected $signature = 'laranode:shell-bridge {uid}';
 
     protected $description = 'Internal: run one web shell session (spawned by the panel)';
@@ -83,10 +86,21 @@ class ShellBridge extends Command
             }
             $out = fopen($store->path($uid, 'out'), 'ab');
             $start = $lastInput = time();
+            $lastBeat = 0;
+            $written = 0;
+            ShellReap::sweep(); // bridge runs as the web user: it can delete what the scheduler user cannot
             $reason = 'exit';
 
             while (true) {
                 $now = time();
+                if ($now - $lastBeat >= 10) {
+                    $session->heartbeat();
+                    $lastBeat = $now;
+                }
+                if ($written > (int) ($cfg['max_output_bytes'] ?? self::MAX_OUTPUT_BYTES)) {
+                    $reason = 'output-cap';
+                    break;
+                }
                 if ($now - $lastInput > $cfg['idle_seconds']) {
                     $reason = 'idle';
                     break;
@@ -124,6 +138,7 @@ class ShellBridge extends Command
                             if ($chunk !== '') {
                                 fwrite($out, $chunk);
                                 fflush($out);
+                                $written += strlen($chunk);
                             }
                         }
                     }

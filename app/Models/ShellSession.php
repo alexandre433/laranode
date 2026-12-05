@@ -7,9 +7,9 @@ use Illuminate\Database\Eloquent\Relations\BelongsTo;
 
 class ShellSession extends Model
 {
-    protected $fillable = ['uid', 'user_id', 'username', 'node', 'remote_user', 'client_ip', 'started_at', 'ended_at', 'end_reason'];
+    protected $fillable = ['uid', 'user_id', 'username', 'node', 'remote_user', 'client_ip', 'started_at', 'seen_at', 'ended_at', 'end_reason'];
 
-    protected $casts = ['started_at' => 'datetime', 'ended_at' => 'datetime'];
+    protected $casts = ['started_at' => 'datetime', 'seen_at' => 'datetime', 'ended_at' => 'datetime'];
 
     public function user(): BelongsTo
     {
@@ -19,6 +19,11 @@ class ShellSession extends Model
     public function isOpen(): bool
     {
         return $this->ended_at === null;
+    }
+
+    public function heartbeat(): void
+    {
+        static::where('id', $this->id)->whereNull('ended_at')->update(['seen_at' => now()]);
     }
 
     /** Idempotent: the first reason wins. */

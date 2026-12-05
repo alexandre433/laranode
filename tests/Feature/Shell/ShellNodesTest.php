@@ -113,3 +113,15 @@ test('pve is pinned to loopback in code: a tailnet address is not pve', function
     expect(fn () => (shellNodes($cfg))->resolve('pve'))->toThrow(ShellNodeException::class);
     expect((shellNodes(shellCfg(['nodes' => ['laptop' => ['host' => '100.64.1.2']]])))->resolve('laptop')['ip'])->toBe('100.64.1.2');
 });
+
+test('IPv6 spellings of a denied address are the same address (case, zero compression)', function () {
+    $cfg = shellCfg(['deny_hosts' => ['ds.tail1.ts.net'], 'nodes' => ['laptop' => ['host' => 'alias.tail1.ts.net']]]);
+    $dns = ['ds.tail1.ts.net' => ['fd7a:115c:a1e0::5'], 'alias.tail1.ts.net' => ['FD7A:115C:A1E0:0:0:0:0:5']];
+    expect(fn () => shellNodes($cfg, $dns)->resolve('laptop'))->toThrow(ShellNodeException::class);
+});
+
+test('the denied side is normalised too (non-canonical denied spelling vs canonical node address)', function () {
+    $cfg = shellCfg(['deny_hosts' => ['ds.tail1.ts.net'], 'nodes' => ['laptop' => ['host' => 'alias.tail1.ts.net']]]);
+    $dns = ['ds.tail1.ts.net' => ['FD7A:115C:A1E0:0:0:0:0:5'], 'alias.tail1.ts.net' => ['fd7a:115c:a1e0::5']];
+    expect(fn () => shellNodes($cfg, $dns)->resolve('laptop'))->toThrow(ShellNodeException::class);
+});

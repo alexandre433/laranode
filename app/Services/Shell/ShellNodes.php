@@ -95,7 +95,7 @@ class ShellNodes
         }
         $deniedIps = $this->deniedIps((array) ($this->config['deny_hosts'] ?? []));
         foreach ($ips as $ip) {
-            if (! self::isLoopbackOrTailnetIp($ip) || in_array($ip, $deniedIps, true)) {
+            if (! self::isLoopbackOrTailnetIp($ip) || in_array(self::normIp($ip), $deniedIps, true)) {
                 throw new ShellNodeException('Node address refused (must be loopback or tailnet, and not a denied machine).');
             }
         }
@@ -131,6 +131,14 @@ class ShellNodes
         }
 
         return (bool) preg_match('/^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?(\.[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?)*\.ts\.net$/i', $host);
+    }
+
+    /** Canonical text form (IPv6 case / zero compression) so string compares cannot be dodged. */
+    public static function normIp(string $ip): string
+    {
+        $bin = @inet_pton($ip);
+
+        return $bin === false ? strtolower($ip) : (string) inet_ntop($bin);
     }
 
     public static function isLoopbackIp(string $ip): bool
@@ -169,7 +177,7 @@ class ShellNodes
         $ips = [];
         foreach ($names as $n) {
             foreach ($this->ipsOf(trim($n)) as $ip) {
-                $ips[] = $ip;
+                $ips[] = self::normIp($ip);
             }
         }
 

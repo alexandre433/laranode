@@ -19,6 +19,7 @@ return new class extends Migration
             $table->string('remote_user', 32);
             $table->string('client_ip', 45)->nullable();
             $table->timestamp('started_at');
+            $table->timestamp('seen_at')->nullable(); // bridge heartbeat: the reaper (another OS user) reads only this
             $table->timestamp('ended_at')->nullable();
             $table->string('end_reason', 32)->nullable();
             $table->timestamps();

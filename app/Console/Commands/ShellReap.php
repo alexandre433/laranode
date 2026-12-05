@@ -20,44 +20,40 @@ class ShellReap extends Command
     {
         $store = ShellStore::make();
         $n = 0;
+        // Liveness is the DB heartbeat only: this runs as the scheduler user and cannot read the web user's 0700 dir.
         foreach (ShellSession::whereNull('ended_at')->get() as $s) {
-            if ($this->bridgeAlive($store, $s->uid) || $s->started_at->diffInSeconds(now()) < 30) {
+            $last = $s->seen_at ?? $s->started_at;
+            if ($last->diffInSeconds(now()) < 30) {
                 continue;
             }
             $s->finish('crashed');
-            $store->remove($s->uid);
+            $store->remove($s->uid); // best effort; the bridge's own startup sweep also removes leftovers
             $n++;
         }
-        // scratch dirs of ended / unknown sessions
-        $base = (string) (config('web_shell.dir') ?: storage_path('app/shell'));
-        foreach (glob($base.'/*', GLOB_ONLYDIR) ?: [] as $dir) {
-            $uid = basename($dir);
-            if (! ShellStore::validUid($uid) || $this->bridgeAlive($store, $uid)) {
-                continue;
-            }
-            $row = ShellSession::where('uid', $uid)->first();
-            $age = time() - (int) @filemtime($dir);
-            if ((! $row || ! $row->isOpen()) && $age > 120) {
-                $store->remove($uid);
-                $n++;
-            }
-        }
+        $n += self::sweep();
         $this->line("reaped {$n}");
 
         return 0;
     }
 
-    private function bridgeAlive(ShellStore $store, string $uid): bool
+    /** Delete scratch dirs of ended/unknown sessions. Only works for the dir owner (the web user): bridge calls it too. */
+    public static function sweep(): int
     {
-        $f = $store->path($uid, 'pid');
-        $pid = is_file($f) ? (int) trim((string) file_get_contents($f)) : 0;
-        if ($pid < 2) {
-            return false;
-        }
-        if (is_dir('/proc')) {
-            return is_dir('/proc/'.$pid) && str_contains((string) @file_get_contents('/proc/'.$pid.'/cmdline'), 'laranode:shell-bridge');
+        $store = ShellStore::make();
+        $base = (string) (config('web_shell.dir') ?: storage_path('app/shell'));
+        $n = 0;
+        foreach (glob($base.'/*', GLOB_ONLYDIR) ?: [] as $dir) {
+            $uid = basename($dir);
+            if (! ShellStore::validUid($uid)) {
+                continue;
+            }
+            $row = ShellSession::where('uid', strtolower($uid))->first();
+            if ((! $row || ! $row->isOpen()) && time() - (int) @filemtime($dir) > 120) {
+                $store->remove($uid);
+                $n++;
+            }
         }
 
-        return function_exists('posix_kill') && posix_kill($pid, 0);
+        return $n;
     }
 }

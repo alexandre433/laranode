@@ -26,8 +26,6 @@ WEB_SHELL_ENABLE="${WEB_SHELL_ENABLE:-1}"
 CFG=/etc/laranode/web-shell
 FAILS=0
 
-exec > >(tee -a "$LOG") 2>&1
-echo "== web shell enable $(date -u +%FT%TZ) ref=${REF:0:12} user=${SHELL_USER}"
 
 pass() { echo "PASS: $*"; }
 fail() { echo "FAIL: $*"; FAILS=$((FAILS+1)); }
@@ -42,6 +40,9 @@ die()  { fail "$*"; echo "RESULT: FAIL (stopped)"; exit 1; }
 # new ref would rewrite the file bash is reading.
 case "$(readlink -f "$DIR")/" in "$(readlink -f "$PANEL_PATH")/"*) die "run a copy of this script from outside $PANEL_PATH (e.g. /srv/hdd/claude/laranode-web-shell/run.sh)";; esac
 case "$(readlink -f "$LOG")" in "$(readlink -f "$PANEL_PATH")/"*) die "LOG must be outside $PANEL_PATH";; esac
+# Logging starts only now: a log written inside the checkout would dirty it before the guard above could stop us.
+exec > >(tee -a "$LOG") 2>&1
+echo "== web shell enable $(date -u +%FT%TZ) ref=${REF:0:12} user=${SHELL_USER}"
 # Shell user must not be a root-equivalent: no passwordless sudo, no docker/lxd/disk/root group.
 for g in docker lxd disk root; do
   id -nG "$SHELL_USER" | tr ' ' '\n' | grep -qx "$g" && die "shell user $SHELL_USER is in group '$g' (root-equivalent); pick another user"
@@ -98,11 +99,13 @@ HK="/etc/ssh/ssh_host_ed25519_key.pub"
 { printf '127.0.0.1 '; cut -d' ' -f1,2 "$HK"; printf '[127.0.0.1]:22 '; cut -d' ' -f1,2 "$HK"; } > "$CFG/known_hosts"
 chown root:"$WEB_USER" "$CFG/known_hosts"; chmod 0640 "$CFG/known_hosts"
 SHOME="$(getent passwd "$SHELL_USER" | cut -d: -f6)"
-install -d -m 0700 -o "$SHELL_USER" -g "$(id -gn "$SHELL_USER")" "$SHOME/.ssh"
-AK="$SHOME/.ssh/authorized_keys"; touch "$AK"; chown "$SHELL_USER" "$AK"; chmod 0600 "$AK"
+runuser -u "$SHELL_USER" -- sh -c '[ -L "$1" ] && exit 9; mkdir -p "$1"; chmod 0700 "$1"' _ "$SHOME/.ssh" || die "$SHOME/.ssh is a symlink or not creatable"
+AK="$SHOME/.ssh/authorized_keys"
+# Everything inside the shell user's home is done AS that user: a symlink they plant cannot make root write elsewhere.
+runuser -u "$SHELL_USER" -- sh -c '[ -L "$1" ] && exit 9; touch "$1"; chmod 0600 "$1"' _ "$AK" || die "authorized_keys is a symlink or not writable for $SHELL_USER"
 PUB="$(cut -d' ' -f1,2 "$CFG/id_ed25519.pub")"
 if ! grep -qF "$PUB" "$AK"; then
-  echo "from=\"127.0.0.1,::1\",no-port-forwarding,no-agent-forwarding,no-X11-forwarding $PUB laranode-web-shell" >> "$AK"
+  runuser -u "$SHELL_USER" -- sh -c 'printf "%s\n" "$1" >> "$2"' _ "from=\"127.0.0.1,::1\",no-port-forwarding,no-agent-forwarding,no-X11-forwarding $PUB laranode-web-shell" "$AK"
 fi
 pass "shell login provisioned (key for $WEB_USER, pinned host key, authorized_keys for $SHELL_USER from loopback only; no sudo change)"
 

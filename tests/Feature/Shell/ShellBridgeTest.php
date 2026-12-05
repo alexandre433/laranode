@@ -156,3 +156,34 @@ test('scratch dir is 0700, output file 0600, and a loose base dir is tightened',
     $store->remove($uid);
     @rmdir($base);
 });
+
+test('reaper decides liveness from the DB heartbeat only (the scheduler user cannot read the pid file)', function () {
+    [$uid, $store, $fake] = bridgeFixture();
+    ShellSession::where('uid', $uid)->update(['started_at' => now()->subMinutes(5), 'seen_at' => now()->subSeconds(5)]);
+    @unlink($store->path($uid, 'pid')); // unreadable/absent pid file must not matter
+    $this->artisan('laranode:shell-reap')->assertExitCode(0);
+    expect(ShellSession::where('uid', $uid)->first()->ended_at)->toBeNull();
+
+    ShellSession::where('uid', $uid)->update(['seen_at' => now()->subSeconds(120)]);
+    $this->artisan('laranode:shell-reap')->assertExitCode(0);
+    expect(ShellSession::where('uid', $uid)->first()->end_reason)->toBe('crashed');
+    @unlink($fake);
+});
+
+test('bridge heartbeats while it runs', function () {
+    [$uid, $store, $fake] = bridgeFixture(['web_shell.idle_seconds' => 1]);
+    (new ShellBridge)->bridge($uid);
+    expect(ShellSession::where('uid', $uid)->first()->seen_at)->not->toBeNull();
+    $store->remove($uid);
+    @unlink($fake);
+});
+
+test('output over the hard cap ends the session', function () {
+    [$uid, $store, $fake] = bridgeFixture(['web_shell.max_output_bytes' => 5000], '#!/bin/sh
+yes aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+');
+    expect((new ShellBridge)->bridge($uid))->toBe('output-cap')
+        ->and(filesize($store->path($uid, 'out')))->toBeLessThan(5000 + 65536 * 2);
+    $store->remove($uid);
+    @unlink($fake);
+});
