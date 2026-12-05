@@ -107,3 +107,9 @@ test('the production address is a hard-coded refusal, independent of config', fu
     $c = (new ReflectionClass(ShellNodes::class))->getReflectionConstant('ALWAYS_DENIED_HOSTS')->getValue();
     expect($c)->toContain('51.210.3.107');
 });
+
+test('pve is pinned to loopback in code: a tailnet address is not pve', function () {
+    $cfg = shellCfg(['nodes' => ['pve' => ['host' => '100.64.1.2']]]);
+    expect(fn () => (shellNodes($cfg))->resolve('pve'))->toThrow(ShellNodeException::class);
+    expect((shellNodes(shellCfg(['nodes' => ['laptop' => ['host' => '100.64.1.2']]])))->resolve('laptop')['ip'])->toBe('100.64.1.2');
+});

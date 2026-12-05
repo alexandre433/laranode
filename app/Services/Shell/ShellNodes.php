@@ -99,6 +99,14 @@ class ShellNodes
                 throw new ShellNodeException('Node address refused (must be loopback or tailnet, and not a denied machine).');
             }
         }
+        // Positive identity pin in code: pve is this host (loopback) only; anything else is not pve.
+        if ($key === 'pve') {
+            foreach ($ips as $ip) {
+                if (! self::isLoopbackIp($ip)) {
+                    throw new ShellNodeException('Node pve must be loopback.');
+                }
+            }
+        }
         if (! preg_match('/^[a-z_][a-z0-9_-]{0,31}$/', $user) || in_array(strtolower($user), self::DENIED_USERS, true)) {
             throw new ShellNodeException('Node user refused (must be a normal, non-root user).');
         }
@@ -123,6 +131,13 @@ class ShellNodes
         }
 
         return (bool) preg_match('/^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?(\.[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?)*\.ts\.net$/i', $host);
+    }
+
+    public static function isLoopbackIp(string $ip): bool
+    {
+        $bin = @inet_pton($ip);
+
+        return $bin !== false && ($bin === inet_pton('::1') || (strlen($bin) === 4 && ord($bin[0]) === 127));
     }
 
     public static function isLoopbackOrTailnetIp(string $ip): bool
