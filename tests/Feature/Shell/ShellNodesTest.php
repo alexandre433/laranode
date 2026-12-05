@@ -125,3 +125,10 @@ test('the denied side is normalised too (non-canonical denied spelling vs canoni
     $dns = ['ds.tail1.ts.net' => ['FD7A:115C:A1E0:0:0:0:0:5'], 'alias.tail1.ts.net' => ['fd7a:115c:a1e0::5']];
     expect(fn () => shellNodes($cfg, $dns)->resolve('laptop'))->toThrow(ShellNodeException::class);
 });
+
+test('an IPv4-mapped IPv6 spelling of a denied address is the denied address', function () {
+    $cfg = shellCfg(['deny_hosts' => ['ds.tail1.ts.net'], 'nodes' => ['laptop' => ['host' => 'alias.tail1.ts.net']]]);
+    $dns = ['ds.tail1.ts.net' => ['100.70.0.9'], 'alias.tail1.ts.net' => ['::ffff:100.70.0.9']];
+    expect(fn () => shellNodes($cfg, $dns)->resolve('laptop'))->toThrow(ShellNodeException::class);
+    expect(\App\Services\Shell\ShellNodes::normIp('::FFFF:51.210.3.107'))->toBe('51.210.3.107');
+});

@@ -138,7 +138,15 @@ class ShellNodes
     {
         $bin = @inet_pton($ip);
 
-        return $bin === false ? strtolower($ip) : (string) inet_ntop($bin);
+        if ($bin === false) {
+            return strtolower($ip);
+        }
+        // IPv4-mapped IPv6 (::ffff:a.b.c.d) is the same host as a.b.c.d
+        if (strlen($bin) === 16 && str_starts_with($bin, str_repeat("\0", 10)."\xff\xff")) {
+            $bin = substr($bin, 12);
+        }
+
+        return (string) inet_ntop($bin);
     }
 
     public static function isLoopbackIp(string $ip): bool
