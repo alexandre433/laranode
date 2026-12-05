@@ -41,6 +41,7 @@ class HandleInertiaRequests extends Middleware
             ],
             'features' => [
                 'firewall' => (bool) config('laranode.firewall_enabled', true),
+                'web_shell' => (bool) config('web_shell.enabled', false),
             ],
             'notifications' => [
                 'unreadCount' => $request->user()?->unreadNotifications()->count() ?? 0,
