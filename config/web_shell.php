@@ -22,9 +22,10 @@ return [
 
     // Optional: also require the header `tailscale serve` adds (Tailscale-User-Login). Off because the
     // SSH-tunnel path has no such header. REMOTE_ADDR is always loopback/tailnet-checked.
+    'require_tailscale_header' => (bool) env('WEB_SHELL_REQUIRE_TS_HEADER', false),
+
     // Hard cap on terminal output per session (a `yes`/`cat bigfile` must not fill the disk).
     'max_output_bytes' => (int) env('WEB_SHELL_MAX_OUTPUT_BYTES', 64 * 1024 * 1024),
-    'require_tailscale_header' => (bool) env('WEB_SHELL_REQUIRE_TS_HEADER', false),
 
     // Scratch dir for live sessions (0700, deleted at session end). The unix socket path must stay under 107 bytes.
     'dir' => env('WEB_SHELL_DIR'),

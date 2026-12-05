@@ -187,3 +187,11 @@ yes aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
     $store->remove($uid);
     @unlink($fake);
 });
+
+test('first heartbeat is written before ssh argv resolution, even when that step fails', function () {
+    [$uid, $store, $fake] = bridgeFixture(['web_shell.ssh_key' => '']);
+    expect((new ShellBridge)->bridge($uid))->toBe('error')
+        ->and(ShellSession::where('uid', $uid)->first()->seen_at)->not->toBeNull();
+    $store->remove($uid);
+    @unlink($fake);
+});

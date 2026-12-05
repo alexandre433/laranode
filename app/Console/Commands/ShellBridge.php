@@ -65,6 +65,8 @@ class ShellBridge extends Command
         $proc = null;
         $server = null;
         try {
+            // First heartbeat before anything slow (DNS in sshArgv, proc_open): a >30 s stall there must not get a live session reaped.
+            $session->heartbeat();
             // Re-resolved here: the allow-list and root refusal apply in the process that execs ssh.
             $argv = ShellNodes::fromConfig()->sshArgv($session->node);
             file_put_contents($store->path($uid, 'pid'), (string) getmypid());
