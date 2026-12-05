@@ -55,7 +55,17 @@ test('feature is off by default (404, invisible)', function () {
     expect((require base_path('config/web_shell.php'))['enabled'])->toBeFalse();
 });
 
-test('refused while impersonating', function () {
+test('refused while impersonating (gate itself, with an ADMIN as the acting user)', function () {
+    $u = \Mockery::mock(User::class)->makePartial();
+    $u->shouldReceive('isImpersonated')->andReturn(true);
+    $req = \Illuminate\Http\Request::create('/admin/shell', 'GET', [], [], [], ['REMOTE_ADDR' => '127.0.0.1']);
+    $req->setUserResolver(fn () => $u);
+    expect(fn () => (new WebShellGate)->handle($req, fn () => response('ok')))
+        ->toThrow(\Symfony\Component\HttpKernel\Exception\HttpException::class);
+    $u->shouldReceive('isImpersonated')->andReturn(false);
+});
+
+test('impersonating a user through the real flow cannot open the shell either', function () {
     $this->actingAs($this->admin)->get('/accounts/impersonate/'.$this->user->id);
     $this->get('/admin/shell')->assertForbidden();
 });
@@ -83,10 +93,9 @@ test('wrong password gives no re-auth', function () {
 
 test('stale re-auth is refused', function () {
     reauth($this)->assertOk();
-    $this->travel(config('web_shell.reauth_seconds') + 5)->seconds();
-    // time() is real; rewind the stored stamp instead of faking the clock
-    $this->withSession([\App\Http\Middleware\WebShellReauth::KEY => time() - 120])
-        ->postJson('/admin/shell/sessions', ['node' => 'pve'])->assertStatus(423);
+    \Illuminate\Support\Facades\Cache::put('web_shell.reauth.'.$this->admin->id, time() - 120, 600);
+    $this->postJson('/admin/shell/sessions', ['node' => 'pve'])->assertStatus(423);
+    expect(ShellSession::count())->toBe(0);
 });
 
 test('node outside the allow-list is refused even with a fresh re-auth', function (string $node) {
@@ -119,6 +128,37 @@ test('another admin cannot read, type into or close my session', function () {
     $this->getJson("/admin/shell/sessions/$id/output")->assertNotFound();
     $this->postJson("/admin/shell/sessions/$id/input", ['data' => 'ls'])->assertNotFound();
     $this->deleteJson("/admin/shell/sessions/$id")->assertNotFound();
+});
+
+test('every shell.* route runs behind CSRF protection', function () {
+    foreach (collect(Route::getRoutes()->getRoutes())->filter(fn ($r) => str_starts_with((string) $r->getName(), 'shell.')) as $r) {
+        $resolved = collect(app('router')->resolveMiddleware($r->gatherMiddleware(), $r->excludedMiddleware()))
+            ->filter(fn ($m) => is_string($m))->implode(',');
+        expect($resolved)->toMatch('/Csrf|RequestForgery/');
+    }
+});
+
+test('a re-auth opens exactly one shell even when the second open slips past the middleware', function () {
+    reauth($this)->assertOk();
+    expect(\App\Services\Shell\ShellReauth::consume($this->admin->id))->toBeTrue()
+        ->and(\App\Services\Shell\ShellReauth::consume($this->admin->id))->toBeFalse();
+});
+
+test('open-shell cap is enforced', function () {
+    config(['web_shell.max_open_sessions' => 1]);
+    reauth($this)->assertOk();
+    $this->postJson('/admin/shell/sessions', ['node' => 'pve'])->assertOk();
+    reauth($this)->assertOk();
+    $this->postJson('/admin/shell/sessions', ['node' => 'pve'])->assertStatus(429);
+});
+
+test('audit rows survive deleting the account and keep the username', function () {
+    reauth($this)->assertOk();
+    $this->postJson('/admin/shell/sessions', ['node' => 'pve'])->assertOk();
+    $name = $this->admin->username;
+    $this->admin->delete();
+    $row = ShellSession::first();
+    expect($row)->not->toBeNull()->and($row->username)->toBe($name)->and($row->user_id)->toBeNull();
 });
 
 test('close ends the row with a reason', function () {

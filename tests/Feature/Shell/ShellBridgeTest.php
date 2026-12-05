@@ -69,3 +69,71 @@ test('bridge ends an idle session (timeouts live in the bridge, not the browser)
     $store->remove($uid);
     @unlink($fake);
 });
+
+function bridgeFixture(array $cfg = [], string $body = "#!/bin/sh\nsleep 30\n"): array
+{
+    $fake = sys_get_temp_dir().'/fake-ssh-'.uniqid().'.sh';
+    file_put_contents($fake, $body);
+    chmod($fake, 0755);
+    config(array_merge([
+        'web_shell.dir' => sys_get_temp_dir().'/lnshell-test', 'web_shell.ssh_binary' => $fake,
+        'web_shell.ssh_key' => '/k/id', 'web_shell.known_hosts' => '/k/kh',
+        'web_shell.nodes.pve.user' => 'sky', 'web_shell.nodes.pve.host' => '127.0.0.1',
+    ], $cfg));
+    $user = User::factory()->create(['role' => 'admin']);
+    $uid = strtolower((string) \Illuminate\Support\Str::ulid());
+    ShellSession::create(['uid' => $uid, 'user_id' => $user->id, 'node' => 'pve', 'remote_user' => 'sky', 'started_at' => now()]);
+    $store = ShellStore::make();
+    $store->create($uid);
+
+    return [$uid, $store, $fake];
+}
+
+test('bridge enforces the max session time', function () {
+    if (PHP_OS_FAMILY === 'Windows') {
+        $this->markTestSkipped('posix only');
+    }
+    [$uid, $store, $fake] = bridgeFixture(['web_shell.max_seconds' => 1, 'web_shell.idle_seconds' => 100]);
+    expect((new ShellBridge)->bridge($uid))->toBe('max-time');
+    $store->remove($uid);
+    @unlink($fake);
+});
+
+test('bridge ends an orphaned session (browser stopped polling)', function () {
+    if (PHP_OS_FAMILY === 'Windows') {
+        $this->markTestSkipped('posix only');
+    }
+    [$uid, $store, $fake] = bridgeFixture(['web_shell.orphan_seconds' => 1, 'web_shell.idle_seconds' => 100]);
+    touch($store->path($uid, 'poll'), time() - 60);
+    expect((new ShellBridge)->bridge($uid))->toBe('orphan');
+    $store->remove($uid);
+    @unlink($fake);
+});
+
+test('bridge honours the close marker', function () {
+    if (PHP_OS_FAMILY === 'Windows') {
+        $this->markTestSkipped('posix only');
+    }
+    [$uid, $store, $fake] = bridgeFixture(['web_shell.idle_seconds' => 100]);
+    touch($store->path($uid, 'close'));
+    expect((new ShellBridge)->bridge($uid))->toBe('closed');
+    $store->remove($uid);
+    @unlink($fake);
+});
+
+test('reaper closes a session whose bridge is gone and deletes its output', function () {
+    [$uid, $store, $fake] = bridgeFixture();
+    ShellSession::where('uid', $uid)->update(['started_at' => now()->subMinutes(5)]);
+    file_put_contents($store->path($uid, 'out'), 'secret-ish output');
+    $this->artisan('laranode:shell-reap')->assertExitCode(0);
+    expect(ShellSession::where('uid', $uid)->first()->end_reason)->toBe('crashed')->and($store->exists($uid))->toBeFalse();
+    @unlink($fake);
+});
+
+test('reaper leaves a fresh session alone', function () {
+    [$uid, $store, $fake] = bridgeFixture();
+    $this->artisan('laranode:shell-reap')->assertExitCode(0);
+    expect(ShellSession::where('uid', $uid)->first()->ended_at)->toBeNull()->and($store->exists($uid))->toBeTrue();
+    $store->remove($uid);
+    @unlink($fake);
+});

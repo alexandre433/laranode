@@ -2,6 +2,8 @@
 
 namespace App\Services\Shell;
 
+use Closure;
+
 class ShellNodeException extends \RuntimeException {}
 
 /**
@@ -18,7 +20,34 @@ class ShellNodes
 
     private const DENIED_USERS = ['root', 'toor'];
 
-    public function __construct(private readonly array $config) {}
+    /** @var Closure(string):list<string> */
+    private Closure $resolver;
+
+    /** @param ?Closure(string):list<string> $resolver name -> IPs (injectable for tests) */
+    public function __construct(private readonly array $config, ?Closure $resolver = null)
+    {
+        $this->resolver = $resolver ?? static fn (string $h): array => self::dnsLookup($h);
+    }
+
+    /** A, AAAA and the system resolver (MagicDNS answers there). */
+    public static function dnsLookup(string $host): array
+    {
+        $ips = [];
+        foreach (@dns_get_record($host, DNS_A | DNS_AAAA) ?: [] as $r) {
+            $ips[] = $r['ip'] ?? $r['ipv6'] ?? null;
+        }
+        foreach (@gethostbynamel($host) ?: [] as $ip) {
+            $ips[] = $ip;
+        }
+
+        return array_values(array_unique(array_filter($ips)));
+    }
+
+    /** @return list<string> IP literals as-is; names resolved (empty = unresolvable) */
+    private function ipsOf(string $host): array
+    {
+        return filter_var($host, FILTER_VALIDATE_IP) ? [$host] : ($this->resolver)($host);
+    }
 
     public static function fromConfig(): self
     {
@@ -41,7 +70,7 @@ class ShellNodes
         return $out;
     }
 
-    /** @return array{key:string,host:string,port:int,user:string} */
+    /** @return array{key:string,host:string,ip:string,port:int,user:string} */
     public function resolve(mixed $key): array
     {
         if (! is_string($key) || ! in_array($key, self::ALLOWED, true)) {
@@ -58,6 +87,18 @@ class ShellNodes
         if (! self::validHost($host) || self::hostDenied($host, (array) ($this->config['deny_hosts'] ?? []))) {
             throw new ShellNodeException('Node host refused (must be loopback or tailnet, and not a denied host).');
         }
+        // Names (*.ts.net) are resolved NOW; every address must be loopback/tailnet and not a denied machine's
+        // address, so an alias of the production box is refused. ssh then connects to this checked address.
+        $ips = $this->ipsOf($host);
+        if ($ips === []) {
+            throw new ShellNodeException('Node host does not resolve.');
+        }
+        $deniedIps = $this->deniedIps((array) ($this->config['deny_hosts'] ?? []));
+        foreach ($ips as $ip) {
+            if (! self::isLoopbackOrTailnetIp($ip) || in_array($ip, $deniedIps, true)) {
+                throw new ShellNodeException('Node address refused (must be loopback or tailnet, and not a denied machine).');
+            }
+        }
         if (! preg_match('/^[a-z_][a-z0-9_-]{0,31}$/', $user) || in_array(strtolower($user), self::DENIED_USERS, true)) {
             throw new ShellNodeException('Node user refused (must be a normal, non-root user).');
         }
@@ -65,7 +106,7 @@ class ShellNodes
             throw new ShellNodeException('Node port refused.');
         }
 
-        return ['key' => $key, 'host' => $host, 'port' => $port, 'user' => $user];
+        return ['key' => $key, 'host' => $host, 'ip' => $ips[0], 'port' => $port, 'user' => $user];
     }
 
     /** Loopback, tailnet CGNAT 100.64.0.0/10, tailnet IPv6 fd7a:115c:a1e0::/48, or a *.ts.net name. */
@@ -100,6 +141,24 @@ class ShellNodes
         }
 
         return $bin === inet_pton('::1') || str_starts_with($bin, substr(inet_pton('fd7a:115c:a1e0::'), 0, 6));
+    }
+
+    /** @return list<string> addresses of every denied host (incl. the Redis monitor's DS target) */
+    private function deniedIps(array $extra): array
+    {
+        $names = array_merge(self::ALWAYS_DENIED_HOSTS, array_map('strval', $extra));
+        $redisTarget = (string) config('redis_monitor.ssh.target', '');
+        if ($redisTarget !== '') {
+            $names[] = substr(strrchr('@'.$redisTarget, '@'), 1);
+        }
+        $ips = [];
+        foreach ($names as $n) {
+            foreach ($this->ipsOf(trim($n)) as $ip) {
+                $ips[] = $ip;
+            }
+        }
+
+        return array_values(array_unique($ips));
     }
 
     private static function hostDenied(string $host, array $extra): bool
@@ -148,9 +207,11 @@ class ShellNodes
             '-o', 'PermitLocalCommand=no',
             '-o', 'ConnectTimeout=10',
             '-o', 'ServerAliveInterval=15',
+            // Connect to the address that was checked; the pinned known_hosts entry is under the configured name.
+            '-o', 'HostKeyAlias='.$n['host'],
             '-l', $n['user'],
             '--',
-            $n['host'],
+            $n['ip'],
         ];
     }
 }

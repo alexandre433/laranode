@@ -12,7 +12,9 @@ return new class extends Migration
         Schema::create('shell_sessions', function (Blueprint $table) {
             $table->id();
             $table->string('uid', 26)->unique();
-            $table->foreignId('user_id')->constrained()->cascadeOnDelete();
+            // Audit rows outlive the account: no cascade, the username is copied in.
+            $table->foreignId('user_id')->nullable()->constrained()->nullOnDelete();
+            $table->string('username', 64)->nullable();
             $table->string('node', 32);
             $table->string('remote_user', 32);
             $table->string('client_ip', 45)->nullable();

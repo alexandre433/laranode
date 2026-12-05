@@ -33,6 +33,9 @@ return Application::configure(basePath: dirname(__DIR__))
         // Redis monitor (no-op unless REDIS_MONITOR_ENABLED=true): ssh pull + live loop run here, never in the web process.
         $schedule->command('redis-monitor:tick')->everyMinute()->withoutOverlapping(5)->runInBackground();
 
+        // Web shell: close sessions whose bridge died, delete orphaned scratch files (cheap no-op when idle).
+        $schedule->command('laranode:shell-reap')->everyMinute()->withoutOverlapping(2);
+
         $schedule->call(new \App\Actions\SSL\SendSslExpiryNotificationsAction)
             ->dailyAt('08:00')
             ->description('ssl.expiring notifications');

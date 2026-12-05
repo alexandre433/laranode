@@ -2,21 +2,17 @@
 
 namespace App\Http\Middleware;
 
+use App\Services\Shell\ShellReauth;
 use Closure;
 use Illuminate\Http\Request;
 use Symfony\Component\HttpFoundation\Response;
 
-/** Opening a shell needs a password re-entry made within web_shell.reauth_seconds. The first session consumes it. */
+/** Opening a shell needs a password re-entry made within web_shell.reauth_seconds. The controller consumes it atomically. */
 class WebShellReauth
 {
-    public const KEY = 'web_shell.reauth_at';
-
     public function handle(Request $request, Closure $next): Response
     {
-        $at = (int) $request->session()->get(self::KEY, 0);
-        if ($at === 0 || time() - $at > (int) config('web_shell.reauth_seconds')) {
-            $request->session()->forget(self::KEY);
-
+        if (! ShellReauth::valid((int) $request->user()->id)) {
             return response()->json(['message' => 'Re-enter your password.', 'reauth' => true], 423);
         }
 

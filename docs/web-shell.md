@@ -27,8 +27,9 @@ a detached bridge process per session that runs `ssh -tt` to the chosen machine 
 
 `docs/web-shell/enable-on-host.sh <40-hex ref> <shell-user>` (root, once) updates the panel to the ref, creates a key for the panel web user in
 `/etc/laranode/web-shell/`, pins the host key, adds the key to `<shell-user>`'s `authorized_keys` (from loopback only), sets `.env`, and runs
-`tailscale serve`. Laptop (Windows): enable the OpenSSH Server optional feature, put the panel's public key in
-`%ProgramData%\ssh\administrators_authorized_keys` or the user's `.ssh\authorized_keys`, pin its host key into the known_hosts file, then set
+`tailscale serve`. Laptop (Windows): enable the OpenSSH Server optional feature, use a standard (non-administrator) Windows account and put the panel's public key in that user's `.ssh\authorized_keys` only
+(never `administrators_authorized_keys`: that would give the panel an admin shell). Pin its host key into the known_hosts file under the
+configured name: ssh connects to the checked IP with `HostKeyAlias=<configured host>`, so the entry must be keyed by that name. Then set
 `WEB_SHELL_LAPTOP_HOST` (tailnet name), `WEB_SHELL_LAPTOP_USER`. The laptop sleeps: it is simply unreachable while asleep.
 
 ## Options not taken

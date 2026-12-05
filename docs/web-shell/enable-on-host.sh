@@ -38,6 +38,17 @@ die()  { fail "$*"; echo "RESULT: FAIL (stopped)"; exit 1; }
 [[ "$SHELL_USER" =~ ^[a-z_][a-z0-9_-]{0,31}$ ]] || die "arg 2 must be a valid login name"
 [ "$SHELL_USER" != root ] && [ "$(id -u "$SHELL_USER" 2>/dev/null || echo 0)" -ne 0 ] || die "shell user must be a normal non-root user that exists"
 [ -d "$PANEL_PATH/.git" ] || die "no panel checkout at $PANEL_PATH"
+# The script and its log must live OUTSIDE the checkout: the installer dies on a dirty tree, and checking out a
+# new ref would rewrite the file bash is reading.
+case "$(readlink -f "$DIR")/" in "$(readlink -f "$PANEL_PATH")/"*) die "run a copy of this script from outside $PANEL_PATH (e.g. /srv/hdd/claude/laranode-web-shell/run.sh)";; esac
+case "$(readlink -f "$LOG")" in "$(readlink -f "$PANEL_PATH")/"*) die "LOG must be outside $PANEL_PATH";; esac
+# Shell user must not be a root-equivalent: no passwordless sudo, no docker/lxd/disk/root group.
+for g in docker lxd disk root; do
+  id -nG "$SHELL_USER" | tr ' ' '\n' | grep -qx "$g" && die "shell user $SHELL_USER is in group '$g' (root-equivalent); pick another user"
+done
+if sudo -l -U "$SHELL_USER" 2>/dev/null | grep -q 'NOPASSWD'; then
+  die "shell user $SHELL_USER has passwordless sudo (NOPASSWD); the web shell must never give root without the sudo password"
+fi
 command -v tailscale >/dev/null || die "tailscale not installed"
 tailscale status >/dev/null 2>&1 || die "tailscale is not up (run: tailscale up)"
 DNS="$(tailscale status --json 2>/dev/null | sed -n 's/.*"DNSName": *"\([^"]*\)".*/\1/p' | head -1 | sed 's/\.$//')"
@@ -67,9 +78,15 @@ env LARANODE_UNATTENDED=1 LARANODE_DB_ENGINE=pgsql LARANODE_BIND=local LARANODE_
 pass "installer finished"
 
 # --- 4. provision the shell login (key for the web user, pinned host key, authorized_keys) ----
-WEB_USER="$(ps -o user= -C php-fpm8.4 2>/dev/null | grep -v '^root$' | sort -u | head -1)"
-[ -n "$WEB_USER" ] || WEB_USER="$(grep -E '^LARANODE_WEB_USER=' /etc/laranode/host.conf 2>/dev/null | cut -d= -f2)"
-[ -n "$WEB_USER" ] && id "$WEB_USER" >/dev/null 2>&1 || die "cannot find the panel web user (php-fpm8.4 pool owner)"
+# The panel's web user is what the installer recorded (root-owned host.conf), never guessed from running processes
+# (a hosted tenant's PHP user could otherwise be picked and would then read the shell key).
+WEB_USER="$(sed -n 's/^web_user=//p' /etc/laranode/host.conf 2>/dev/null | head -1)"
+case "$WEB_USER" in
+  laranode_web) ;;
+  www-data) [ "${ALLOW_WWW_DATA:-0}" = 1 ] || die "web user is www-data (shared with other sites on this host): the shell key would be readable by every www-data PHP. Set ALLOW_WWW_DATA=1 only if nothing else runs as www-data";;
+  *) die "unexpected web_user='$WEB_USER' in /etc/laranode/host.conf";;
+esac
+id "$WEB_USER" >/dev/null 2>&1 || die "web user $WEB_USER does not exist"
 install -d -m 0750 -o root -g "$WEB_USER" "$CFG"
 if [ ! -f "$CFG/id_ed25519" ]; then
   ssh-keygen -q -t ed25519 -N '' -C "laranode-web-shell@$(hostname -s)" -f "$CFG/id_ed25519" || die "ssh-keygen failed"
@@ -100,21 +117,38 @@ set_env() { # set_env KEY VALUE (run as panel user; value is never a secret)
 set_env WEB_SHELL_PVE_USER "$SHELL_USER"
 set_env WEB_SHELL_SSH_KEY "$CFG/id_ed25519"
 set_env WEB_SHELL_KNOWN_HOSTS "$CFG/known_hosts"
-if [ "$WEB_SHELL_ENABLE" = 1 ]; then set_env WEB_SHELL_ENABLED true; else set_env WEB_SHELL_ENABLED false; fi
+set_env WEB_SHELL_ENABLED false   # stays false until every check below has passed
 runuser -u "$PANEL_USER" -- php8.4 "$PANEL_PATH/artisan" config:clear >/dev/null 2>&1
-pass "panel .env set (WEB_SHELL_ENABLED=$([ "$WEB_SHELL_ENABLE" = 1 ] && echo true || echo false))"
+pass "panel .env set (WEB_SHELL_ENABLED=false for now)"
 
-# --- 6. panel must be loopback-only before it is published; then tailscale serve (never Funnel) ----
+# --- 6. panel must be loopback-only and Funnel off BEFORE the feature is switched on ----------
+SAFE=1
 if ss -ltnH 2>/dev/null | awk '{print $4}' | grep -E ':80$' | grep -vE '^(127\.0\.0\.1|\[::1\]):80$' | grep -q .; then
-  fail "panel port 80 is listening on a non-loopback address: web shell stays unpublished (reinstall with LARANODE_BIND=local)"
+  fail "panel port 80 is listening on a non-loopback address (reinstall with LARANODE_BIND=local); web shell stays OFF and unpublished"; SAFE=0
 else
   pass "panel bound to loopback only"
-  tailscale serve --bg --https="$SERVE_PORT" http://127.0.0.1:80 || fail "tailscale serve failed"
-  if tailscale funnel status 2>&1 | grep -qiE 'funnel on|https://.*\(Funnel'; then
-    fail "Funnel is on: turn it off (tailscale funnel reset)"
+fi
+if tailscale funnel status 2>&1 | grep -qiE 'funnel on|\(Funnel'; then
+  fail "Funnel is already on for this node: run 'tailscale funnel reset'; web shell stays OFF"; SAFE=0
+fi
+if [ "$SAFE" = 1 ]; then
+  if tailscale serve --bg --https="$SERVE_PORT" http://127.0.0.1:80; then
+    if tailscale funnel status 2>&1 | grep -qiE 'funnel on|\(Funnel'; then
+      fail "Funnel is on after serve: removing the serve entry; web shell stays OFF"; SAFE=0
+      tailscale serve --https="$SERVE_PORT" off || true
+    else
+      pass "tailscale serve on https:$SERVE_PORT, no Funnel (tailnet only)"
+    fi
   else
-    pass "no Funnel (tailnet only)"
+    fail "tailscale serve failed; web shell stays OFF"; SAFE=0
   fi
+fi
+if [ "$SAFE" = 1 ] && [ "$WEB_SHELL_ENABLE" = 1 ]; then
+  set_env WEB_SHELL_ENABLED true
+  runuser -u "$PANEL_USER" -- php8.4 "$PANEL_PATH/artisan" config:clear >/dev/null 2>&1
+  pass "WEB_SHELL_ENABLED=true"
+else
+  echo "NOTE: WEB_SHELL_ENABLED stays false"
 fi
 
 # --- 7. result ---------------------------------------------------------------------------------

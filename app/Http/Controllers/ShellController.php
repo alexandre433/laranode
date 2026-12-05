@@ -2,13 +2,14 @@
 
 namespace App\Http\Controllers;
 
-use App\Http\Middleware\WebShellReauth;
 use App\Models\ShellSession;
 use App\Services\Shell\ShellNodeException;
 use App\Services\Shell\ShellNodes;
+use App\Services\Shell\ShellReauth;
 use App\Services\Shell\ShellStore;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
+use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\Hash;
 use Illuminate\Support\Str;
 use Inertia\Inertia;
@@ -23,9 +24,9 @@ class ShellController extends Controller
             'nodes' => ShellNodes::fromConfig()->available(),
             'idleSeconds' => (int) config('web_shell.idle_seconds'),
             'reauthSeconds' => (int) config('web_shell.reauth_seconds'),
-            'recent' => ShellSession::with('user:id,username')->latest('started_at')->limit(10)->get()
+            'recent' => ShellSession::latest('started_at')->limit(10)->get()
                 ->map(fn ($s) => [
-                    'user' => $s->user?->username, 'node' => $s->node, 'started_at' => $s->started_at,
+                    'user' => $s->username, 'node' => $s->node, 'started_at' => $s->started_at,
                     'ended_at' => $s->ended_at, 'end_reason' => $s->end_reason,
                 ]),
         ]);
@@ -37,7 +38,7 @@ class ShellController extends Controller
         if (! Hash::check($request->input('password'), $request->user()->getAuthPassword())) {
             return response()->json(['message' => 'Wrong password.'], 422);
         }
-        $request->session()->put(WebShellReauth::KEY, time());
+        ShellReauth::grant((int) $request->user()->id);
 
         return response()->json(['ok' => true, 'valid_for' => (int) config('web_shell.reauth_seconds')]);
     }
@@ -52,18 +53,29 @@ class ShellController extends Controller
             return response()->json(['message' => $e->getMessage()], 422);
         }
 
-        $open = ShellSession::where('user_id', $request->user()->id)->whereNull('ended_at')->count();
-        if ($open >= (int) config('web_shell.max_open_sessions')) {
-            return response()->json(['message' => 'Too many open shells.'], 429);
+        $userId = (int) $request->user()->id;
+        $lock = Cache::lock('web_shell.open.'.$userId, 10);
+        if (! $lock->get()) {
+            return response()->json(['message' => 'Another shell is opening.'], 429);
         }
+        try {
+            // Atomic: one re-entry opens one shell, and the open-session cap cannot be raced.
+            if (! ShellReauth::consume($userId)) {
+                return response()->json(['message' => 'Re-enter your password.', 'reauth' => true], 423);
+            }
+            $open = ShellSession::where('user_id', $userId)->whereNull('ended_at')->count();
+            if ($open >= (int) config('web_shell.max_open_sessions')) {
+                return response()->json(['message' => 'Too many open shells.'], 429);
+            }
 
-        $request->session()->forget(WebShellReauth::KEY); // one re-auth = one shell
-
-        $uid = strtolower((string) Str::ulid());
-        $session = ShellSession::create([
-            'uid' => $uid, 'user_id' => $request->user()->id, 'node' => $n['key'], 'remote_user' => $n['user'],
-            'client_ip' => $request->ip(), 'started_at' => now(),
-        ]);
+            $uid = strtolower((string) Str::ulid());
+            $session = ShellSession::create([
+                'uid' => $uid, 'user_id' => $userId, 'username' => $request->user()->username, 'node' => $n['key'],
+                'remote_user' => $n['user'], 'client_ip' => $request->ip(), 'started_at' => now(),
+            ]);
+        } finally {
+            $lock->release();
+        }
         $store = ShellStore::make();
         $store->create($uid);
 

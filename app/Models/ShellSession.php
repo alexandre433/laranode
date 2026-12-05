@@ -7,7 +7,7 @@ use Illuminate\Database\Eloquent\Relations\BelongsTo;
 
 class ShellSession extends Model
 {
-    protected $fillable = ['uid', 'user_id', 'node', 'remote_user', 'client_ip', 'started_at', 'ended_at', 'end_reason'];
+    protected $fillable = ['uid', 'user_id', 'username', 'node', 'remote_user', 'client_ip', 'started_at', 'ended_at', 'end_reason'];
 
     protected $casts = ['started_at' => 'datetime', 'ended_at' => 'datetime'];
 
