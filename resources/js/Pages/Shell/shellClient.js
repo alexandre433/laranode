@@ -6,10 +6,11 @@ export function b64ToBytes(b64) {
 }
 
 export function csrfHeaders() {
-    const m = typeof document !== 'undefined' ? document.querySelector('meta[name="csrf-token"]') : null;
+    const prefix = 'XSRF-TOKEN=';
+    const cookie = typeof document !== 'undefined' ? document.cookie.split('; ').find((c) => c.startsWith(prefix)) : null;
     return {
         Accept: 'application/json',
         'X-Requested-With': 'XMLHttpRequest',
-        ...(m ? { 'X-CSRF-TOKEN': m.getAttribute('content') } : {}),
+        ...(cookie ? { 'X-XSRF-TOKEN': decodeURIComponent(cookie.slice(prefix.length)) } : {}),
     };
 }
